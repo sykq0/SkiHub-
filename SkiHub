@@ -27,11 +27,6 @@ local waterPart = nil
 local camLockEnabled = false
 local camLockPred = 0.1
 
--- FALLBACKS
-local newcclosure = newcclosure or function(f) return f end
-local getrawmetatable = getrawmetatable or function(o) return getmetatable(o) end
-local setreadonly = setreadonly or function() end
-
 -- TARGET CACHEADO
 task.spawn(function()
     while true do
@@ -113,31 +108,22 @@ setreadonly(mt, true)
 local infSoruConn = nil
 local function setupInfSoru(char)
     if infSoruEnabled then
-        pcall(function()
-            char:SetAttribute("FlashstepCooldown", 2)
-        end)
+        pcall(function() char:SetAttribute("FlashstepCooldown", 2) end)
     end
 end
 
 local function startInfSoru()
-    -- Aplicar al personaje actual
     if lp.Character then
-        pcall(function()
-            lp.Character:SetAttribute("FlashstepCooldown", 2)
-        end)
+        pcall(function() lp.Character:SetAttribute("FlashstepCooldown", 2) end)
     end
-    -- Aplicar cuando el personaje reaparezca
     if infSoruConn then infSoruConn:Disconnect() end
     infSoruConn = lp.CharacterAdded:Connect(setupInfSoru)
 end
 
 local function stopInfSoru()
     if infSoruConn then infSoruConn:Disconnect(); infSoruConn = nil end
-    -- Restaurar cooldown original
     pcall(function()
-        if lp.Character then
-            lp.Character:SetAttribute("FlashstepCooldown", 0)
-        end
+        if lp.Character then lp.Character:SetAttribute("FlashstepCooldown", 0) end
     end)
 end
 
@@ -370,7 +356,6 @@ local AimSection = Window:Section({ Title = "Aim" })
 local PlayerSection = Window:Section({ Title = "Player" })
 local ConfigSection = Window:Section({ Title = "Config" })
 
--- SORU AIM TAB
 local SoruTab = AimSection:Tab({ Title = "Soru Aim", Icon = "zap" })
 SoruTab:Toggle({
     Title = "Soru Aim",
@@ -389,7 +374,6 @@ SoruTab:Toggle({
     end,
 })
 
--- SILENT AIM TAB
 local SilentTab = AimSection:Tab({ Title = "Silent Aim", Icon = "crosshair" })
 SilentTab:Toggle({
     Title = "Silent Aim",
@@ -401,7 +385,6 @@ SilentTab:Toggle({
     end,
 })
 
--- PLAYER TAB
 local PlayerTab = PlayerSection:Tab({ Title = "Player", Icon = "user" })
 PlayerTab:Toggle({
     Title = "Player ESP",
@@ -469,7 +452,6 @@ PlayerTab:Slider({
     Callback = function(v) dashLength = v end,
 })
 
--- CONFIG TAB
 local ConfigTab = ConfigSection:Tab({ Title = "Config", Icon = "settings" })
 ConfigTab:Toggle({
     Title = "Team Check",
