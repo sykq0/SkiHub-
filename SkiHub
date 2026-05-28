@@ -5,6 +5,7 @@ local lp = Players.LocalPlayer
 
 local soruAimEnabled = false
 local silentAimEnabled = false
+local infSoruEnabled = false
 local selectedRange = 300
 local targetName = ""
 local teamCheck = true
@@ -26,7 +27,7 @@ local waterPart = nil
 local camLockEnabled = false
 local camLockPred = 0.1
 
--- FALLBACKS PARA COMPATIBILIDAD
+-- FALLBACKS
 local newcclosure = newcclosure or function(f) return f end
 local getrawmetatable = getrawmetatable or function(o) return getmetatable(o) end
 local setreadonly = setreadonly or function() end
@@ -36,8 +37,7 @@ task.spawn(function()
     while true do
         task.wait(0.5)
         if not soruAimEnabled and not silentAimEnabled and not camLockEnabled then
-            cachedTarget = nil
-            continue
+            cachedTarget = nil continue
         end
         pcall(function()
             local hrp = lp.Character and lp.Character:FindFirstChild("HumanoidRootPart")
@@ -96,11 +96,8 @@ local mouse = lp:GetMouse()
 local mt = getrawmetatable(game)
 local oldIndex = mt.__index
 setreadonly(mt, false)
-
 mt.__index = newcclosure(function(self, key)
-    if not soruAimEnabled then
-        return oldIndex(self, key)
-    end
+    if not soruAimEnabled then return oldIndex(self, key) end
     if (key == "Hit" or key == "Target") and self == mouse then
         local eHRP = cachedTarget and cachedTarget.Character and cachedTarget.Character:FindFirstChild("HumanoidRootPart")
         if eHRP then
@@ -110,14 +107,44 @@ mt.__index = newcclosure(function(self, key)
     end
     return oldIndex(self, key)
 end)
-
 setreadonly(mt, true)
+
+-- INF SORU
+local infSoruConn = nil
+local function setupInfSoru(char)
+    if infSoruEnabled then
+        pcall(function()
+            char:SetAttribute("FlashstepCooldown", 2)
+        end)
+    end
+end
+
+local function startInfSoru()
+    -- Aplicar al personaje actual
+    if lp.Character then
+        pcall(function()
+            lp.Character:SetAttribute("FlashstepCooldown", 2)
+        end)
+    end
+    -- Aplicar cuando el personaje reaparezca
+    if infSoruConn then infSoruConn:Disconnect() end
+    infSoruConn = lp.CharacterAdded:Connect(setupInfSoru)
+end
+
+local function stopInfSoru()
+    if infSoruConn then infSoruConn:Disconnect(); infSoruConn = nil end
+    -- Restaurar cooldown original
+    pcall(function()
+        if lp.Character then
+            lp.Character:SetAttribute("FlashstepCooldown", 0)
+        end
+    end)
+end
 
 -- SILENT AIM
 local function installSilentAim()
     if silentInstalled then return end
     silentInstalled = true
-
     task.spawn(function()
         while true do
             task.wait(0.1)
@@ -126,33 +153,21 @@ local function installSilentAim()
                     local eHRP = cachedTarget.Character and cachedTarget.Character:FindFirstChild("HumanoidRootPart")
                     silentPos = eHRP and eHRP.Position or nil
                 end)
-            else
-                silentPos = nil
-            end
+            else silentPos = nil end
         end
     end)
-
     task.spawn(function()
         local mt2 = getrawmetatable(game)
         local oldNC = mt2.__namecall
         setreadonly(mt2, false)
         mt2.__namecall = newcclosure(function(...)
-            if not silentAimEnabled or not silentPos then
-                return oldNC(...)
-            end
+            if not silentAimEnabled or not silentPos then return oldNC(...) end
             local method = getnamecallmethod()
-            if tostring(method) ~= "FireServer" then
-                return oldNC(...)
-            end
+            if tostring(method) ~= "FireServer" then return oldNC(...) end
             local args = {...}
             if tostring(args[1]) == "RemoteEvent" then
-                if typeof(args[2]) == "Vector3" then
-                    args[2] = silentPos
-                    return oldNC(unpack(args))
-                elseif typeof(args[2]) == "CFrame" then
-                    args[2] = CFrame.new(silentPos)
-                    return oldNC(unpack(args))
-                end
+                if typeof(args[2]) == "Vector3" then args[2] = silentPos; return oldNC(unpack(args))
+                elseif typeof(args[2]) == "CFrame" then args[2] = CFrame.new(silentPos); return oldNC(unpack(args)) end
             end
             return oldNC(...)
         end)
@@ -209,19 +224,15 @@ local function startWalkWater()
     walkWaterConn = RunService.Heartbeat:Connect(function()
         if not walkWaterEnabled then
             if waterPart then waterPart:Destroy(); waterPart = nil end
-            walkWaterConn:Disconnect()
-            walkWaterConn = nil
-            return
+            walkWaterConn:Disconnect(); walkWaterConn = nil return
         end
         local hrp = getHRP()
         if hrp then
             if hrp.Position.Y >= 9.5 and hrp.AssemblyLinearVelocity.Y <= 0 then
                 if not waterPart or not waterPart.Parent then
                     waterPart = Instance.new("Part", workspace)
-                    waterPart.Name = "SkiHubWater"
-                    waterPart.Anchored = true
-                    waterPart.CanCollide = true
-                    waterPart.Transparency = 1
+                    waterPart.Name = "SkiHubWater"; waterPart.Anchored = true
+                    waterPart.CanCollide = true; waterPart.Transparency = 1
                     waterPart.Size = Vector3.new(20, 1, 20)
                 end
                 waterPart.CFrame = CFrame.new(hrp.Position.X, 9.5, hrp.Position.Z)
@@ -237,11 +248,7 @@ local camLockConn = nil
 local function startCamLock()
     if camLockConn then camLockConn:Disconnect() end
     camLockConn = RunService.Heartbeat:Connect(function()
-        if not camLockEnabled then
-            camLockConn:Disconnect()
-            camLockConn = nil
-            return
-        end
+        if not camLockEnabled then camLockConn:Disconnect(); camLockConn = nil return end
         pcall(function()
             local target = cachedTarget
             if not target or not target.Character then return end
@@ -263,54 +270,30 @@ end
 local function createESP(p)
     if not p.Character or not p.Character:FindFirstChild("Head") then return end
     local head = p.Character.Head
-
     local bb = Instance.new("BillboardGui")
-    bb.Name = "SkiHubESP"
-    bb.Adornee = head
-    bb.Size = UDim2.new(0, 160, 0, 90)
-    bb.StudsOffset = Vector3.new(0, 3, 0)
-    bb.AlwaysOnTop = true
-    bb.Parent = head
-
+    bb.Name = "SkiHubESP"; bb.Adornee = head
+    bb.Size = UDim2.new(0, 160, 0, 90); bb.StudsOffset = Vector3.new(0, 3, 0)
+    bb.AlwaysOnTop = true; bb.Parent = head
     local frame = Instance.new("Frame", bb)
-    frame.Size = UDim2.new(1, 0, 1, 0)
-    frame.BackgroundTransparency = 1
-
+    frame.Size = UDim2.new(1, 0, 1, 0); frame.BackgroundTransparency = 1
     local nameLbl = Instance.new("TextLabel", frame)
-    nameLbl.Size = UDim2.new(1, 0, 0.25, 0)
-    nameLbl.BackgroundTransparency = 1
-    nameLbl.Font = Enum.Font.GothamBold
-    nameLbl.TextSize = 13
-    nameLbl.TextStrokeTransparency = 0.3
-    nameLbl.Text = p.Name
-
+    nameLbl.Size = UDim2.new(1, 0, 0.25, 0); nameLbl.BackgroundTransparency = 1
+    nameLbl.Font = Enum.Font.GothamBold; nameLbl.TextSize = 13
+    nameLbl.TextStrokeTransparency = 0.3; nameLbl.Text = p.Name
     local teamLbl = Instance.new("TextLabel", frame)
-    teamLbl.Size = UDim2.new(1, 0, 0.25, 0)
-    teamLbl.Position = UDim2.new(0, 0, 0.25, 0)
-    teamLbl.BackgroundTransparency = 1
-    teamLbl.Font = Enum.Font.GothamBold
-    teamLbl.TextSize = 12
-    teamLbl.TextStrokeTransparency = 0.3
-
+    teamLbl.Size = UDim2.new(1, 0, 0.25, 0); teamLbl.Position = UDim2.new(0, 0, 0.25, 0)
+    teamLbl.BackgroundTransparency = 1; teamLbl.Font = Enum.Font.GothamBold
+    teamLbl.TextSize = 12; teamLbl.TextStrokeTransparency = 0.3
     local hpLbl = Instance.new("TextLabel", frame)
-    hpLbl.Size = UDim2.new(1, 0, 0.25, 0)
-    hpLbl.Position = UDim2.new(0, 0, 0.5, 0)
-    hpLbl.BackgroundTransparency = 1
-    hpLbl.Font = Enum.Font.Gotham
-    hpLbl.TextSize = 11
-    hpLbl.TextStrokeTransparency = 0.3
-
+    hpLbl.Size = UDim2.new(1, 0, 0.25, 0); hpLbl.Position = UDim2.new(0, 0, 0.5, 0)
+    hpLbl.BackgroundTransparency = 1; hpLbl.Font = Enum.Font.Gotham
+    hpLbl.TextSize = 11; hpLbl.TextStrokeTransparency = 0.3
     local infoLbl = Instance.new("TextLabel", frame)
-    infoLbl.Size = UDim2.new(1, 0, 0.25, 0)
-    infoLbl.Position = UDim2.new(0, 0, 0.75, 0)
-    infoLbl.BackgroundTransparency = 1
-    infoLbl.Font = Enum.Font.Gotham
-    infoLbl.TextSize = 11
-    infoLbl.TextColor3 = Color3.fromRGB(120, 120, 120)
+    infoLbl.Size = UDim2.new(1, 0, 0.25, 0); infoLbl.Position = UDim2.new(0, 0, 0.75, 0)
+    infoLbl.BackgroundTransparency = 1; infoLbl.Font = Enum.Font.Gotham
+    infoLbl.TextSize = 11; infoLbl.TextColor3 = Color3.fromRGB(120, 120, 120)
     infoLbl.TextStrokeTransparency = 0.3
-
     table.insert(espObjs, bb)
-
     task.spawn(function()
         while bb and bb.Parent and espEnabled do
             task.wait(0.5)
@@ -320,8 +303,7 @@ local function createESP(p)
                 local eHRP = p.Character:FindFirstChild("HumanoidRootPart")
                 local hum = p.Character:FindFirstChildOfClass("Humanoid")
                 local bandoName, bandoColor = getTeamInfo(p)
-                nameLbl.TextColor3 = bandoColor
-                teamLbl.TextColor3 = bandoColor
+                nameLbl.TextColor3 = bandoColor; teamLbl.TextColor3 = bandoColor
                 teamLbl.Text = "【" .. bandoName .. "】"
                 if myHRP and eHRP then
                     infoLbl.Text = "Lv." .. getPlayerLevel(p) .. "  |  " .. math.floor((eHRP.Position - myHRP.Position).Magnitude) .. "m"
@@ -358,6 +340,13 @@ local Window = WindUI:CreateWindow({
     Folder = "SkiHub",
     Icon = "dragon",
     NewElements = true,
+    Theme = {
+        SchemeColor = Color3.fromRGB(0, 190, 240),
+        Background = Color3.fromRGB(240, 248, 255),
+        Header = Color3.fromRGB(220, 238, 255),
+        TextColor = Color3.fromRGB(20, 20, 20),
+        ElementColor = Color3.fromRGB(200, 230, 255),
+    },
     OpenButton = {
         Title = "🐉",
         CornerRadius = UDim.new(1, 0),
@@ -367,8 +356,8 @@ local Window = WindUI:CreateWindow({
         OnlyMobile = false,
         Scale = 0.6,
         Color = ColorSequence.new(
-            Color3.fromRGB(60, 60, 60),
-            Color3.fromRGB(200, 200, 200)
+            Color3.fromRGB(0, 190, 240),
+            Color3.fromRGB(255, 255, 255)
         ),
     },
     Topbar = {
@@ -381,6 +370,7 @@ local AimSection = Window:Section({ Title = "Aim" })
 local PlayerSection = Window:Section({ Title = "Player" })
 local ConfigSection = Window:Section({ Title = "Config" })
 
+-- SORU AIM TAB
 local SoruTab = AimSection:Tab({ Title = "Soru Aim", Icon = "zap" })
 SoruTab:Toggle({
     Title = "Soru Aim",
@@ -388,7 +378,18 @@ SoruTab:Toggle({
     Value = false,
     Callback = function(v) soruAimEnabled = v end,
 })
+SoruTab:Space()
+SoruTab:Toggle({
+    Title = "Inf Soru",
+    Desc = "Reduce el cooldown del Flashstep",
+    Value = false,
+    Callback = function(v)
+        infSoruEnabled = v
+        if v then startInfSoru() else stopInfSoru() end
+    end,
+})
 
+-- SILENT AIM TAB
 local SilentTab = AimSection:Tab({ Title = "Silent Aim", Icon = "crosshair" })
 SilentTab:Toggle({
     Title = "Silent Aim",
@@ -400,15 +401,14 @@ SilentTab:Toggle({
     end,
 })
 
+-- PLAYER TAB
 local PlayerTab = PlayerSection:Tab({ Title = "Player", Icon = "user" })
-
 PlayerTab:Toggle({
     Title = "Player ESP",
     Desc = "Muestra nombre, bando, vida y nivel",
     Value = false,
     Callback = function(v)
-        espEnabled = v
-        updateESP()
+        espEnabled = v; updateESP()
         if not v then clearESP() end
     end,
 })
@@ -469,6 +469,7 @@ PlayerTab:Slider({
     Callback = function(v) dashLength = v end,
 })
 
+-- CONFIG TAB
 local ConfigTab = ConfigSection:Tab({ Title = "Config", Icon = "settings" })
 ConfigTab:Toggle({
     Title = "Team Check",
@@ -496,25 +497,21 @@ task.delay(1, function()
     pcall(function()
         local guiParent = gethui and gethui() or game:GetService("CoreGui")
         if guiParent:FindFirstChild("SkiHubFloatBtn") then return end
-
         local floatGui = Instance.new("ScreenGui")
         floatGui.Name = "SkiHubFloatBtn"
         floatGui.ResetOnSpawn = false
         floatGui.Parent = guiParent
-
         local floatBtn = Instance.new("TextButton", floatGui)
         floatBtn.Size = UDim2.new(0, 54, 0, 54)
         floatBtn.Position = UDim2.new(0, 16, 0.38, 0)
-        floatBtn.BackgroundColor3 = Color3.fromRGB(10, 10, 10)
+        floatBtn.BackgroundColor3 = Color3.fromRGB(0, 190, 240)
         floatBtn.Text = "🐉"
         floatBtn.TextSize = 24
         floatBtn.Font = Enum.Font.GothamBold
         floatBtn.BorderSizePixel = 0
         Instance.new("UICorner", floatBtn).CornerRadius = UDim.new(1, 0)
         local stroke = Instance.new("UIStroke", floatBtn)
-        stroke.Color = Color3.fromRGB(180, 180, 180)
-        stroke.Thickness = 1.5
-
+        stroke.Color = Color3.fromRGB(255, 255, 255); stroke.Thickness = 1.5
         local dragging, dragStart, startPos, tapTime = false, nil, nil, 0
         floatBtn.InputBegan:Connect(function(i)
             if i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1 then
