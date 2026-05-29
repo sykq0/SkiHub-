@@ -1,62 +1,121 @@
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local UIS = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local lp = Players.LocalPlayer
 
+-- VARIABLES
 local soruAimEnabled = false
-local silentAimEnabled = false
 local infSoruEnabled = false
-local selectedRange = 300
-local targetName = ""
-local teamCheck = true
+local silentAimPlayersEnabled = false
+local silentAimNPCsEnabled = false
+local predictionEnabled = false
+local predictionAmount = 0.1
+local zSkillOrM1 = false
+local zSkillsEnabled = false
+local autoKenEnabled = false
+local autoKenRunning = false
 local espEnabled = false
-local espObjs = {}
-
-local dashEnabled = false
-local dashConnection = nil
-local dashLength = 1
-
-local silentInstalled = false
-local silentPos = nil
-local cachedTarget = nil
-
 local infJumpEnabled = false
-local infJumpConn = nil
 local walkWaterEnabled = false
-local waterPart = nil
 local camLockEnabled = false
 local camLockPred = 0.1
+local dashEnabled = false
+local dashLength = 1
+local bunnyHopEnabled = false
+local bunnyHopHooked = false
+local noDodgeCDEnabled = false
+local busoEnabled = false
+local v3Enabled = false
+local v3LoopRunning = false
+local infEnergyEnabled = false
+local fastAttackEnabled = false
+local walkSpeedValue = 16
+local autoV4Enabled = false
+local fruitCheckEnabled = false
+local fruitTeleportEnabled = false
+local targetInfoEnabled = false
+local fpsBoostEnabled = false
+local fpsPingEnabled = false
+local antiAfkEnabled = false
+local maxRange = 500
 
--- TARGET CACHEADO
-task.spawn(function()
-    while true do
-        task.wait(0.5)
-        if not soruAimEnabled and not silentAimEnabled and not camLockEnabled then
-            cachedTarget = nil continue
-        end
-        pcall(function()
-            local hrp = lp.Character and lp.Character:FindFirstChild("HumanoidRootPart")
-            if not hrp then cachedTarget = nil return end
-            local closest, closestDist = nil, selectedRange
-            for _, p in ipairs(Players:GetPlayers()) do
-                if p ~= lp and p.Character then
-                    if not teamCheck or (lp.Team ~= p.Team) then
-                        local eHRP = p.Character:FindFirstChild("HumanoidRootPart")
-                        local hum = p.Character:FindFirstChildOfClass("Humanoid")
-                        if eHRP and hum and hum.Health > 0 then
-                            local d = (eHRP.Position - hrp.Position).Magnitude
-                            if d < closestDist then closest = p; closestDist = d end
-                        end
-                    end
-                end
-            end
-            cachedTarget = closest
-        end)
-    end
-end)
+-- Internal
+local infJumpConn = nil
+local waterPart = nil
+local walkWaterConn = nil
+local camLockConn = nil
+local dashConnection = nil
+local infSoruConn = nil
+local energyConnection = nil
+local fastAttackConn = nil
+local fruitLoop = nil
+local teleportLoop = nil
+local fpsConn = nil
+local fpsBoostConn = nil
+local NoDodgeCoroutine = nil
+local uiConn = nil
+local sizeConn = nil
+local PlayersPosition = nil
+local NPCPosition = nil
+local currentTool = nil
+local characterConnections = {}
+local Booms = {"TAP"}
+local Skills = {"X"}
+local aimlockActive = false
+local nearestZTarget = nil
+local godhumanZActive = false
+local aimRenderConn = nil
+local aimTimeoutTask = nil
+local silentInstalled = false
+
+-- Remotes
+local CommE = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("CommE")
+local CommF = pcall(function() return ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("CommF_") end) and ReplicatedStorage.Remotes:FindFirstChild("CommF_") or nil
 
 local WindUI = loadstring(game:HttpGet("https://raw.githubusercontent.com/Footagesus/WindUI/main/dist/main.lua"))()
 
+-- ============================================================
+-- TEAM CHECK (proper version - checks Allies list in PlayerGui)
+-- ============================================================
+local function isAllyWithMe(targetPlayer)
+    local myGui = lp:FindFirstChild("PlayerGui")
+    if not myGui then return false end
+    local scrolling = myGui:FindFirstChild("Main")
+        and myGui.Main:FindFirstChild("Allies")
+        and myGui.Main.Allies:FindFirstChild("Container")
+        and myGui.Main.Allies.Container:FindFirstChild("Allies")
+        and myGui.Main.Allies.Container.Allies:FindFirstChild("ScrollingFrame")
+    if scrolling then
+        for _, frame in pairs(scrolling:GetDescendants()) do
+            if frame:IsA("ImageButton") and frame.Name == targetPlayer.Name then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+local function isEnemy(targetPlayer)
+    if not targetPlayer or targetPlayer == lp then return false end
+    local myTeam = lp.Team
+    local targetTeam = targetPlayer.Team
+    if myTeam and targetTeam then
+        if myTeam.Name == "Pirates" and targetTeam.Name == "Marines" then return true
+        elseif myTeam.Name == "Marines" and targetTeam.Name == "Pirates" then return true end
+        if myTeam.Name == "Pirates" and targetTeam.Name == "Pirates" then
+            if isAllyWithMe(targetPlayer) then return false end
+            return true
+        end
+        if myTeam.Name == "Marines" and targetTeam.Name == "Marines" then return false end
+    end
+    return true
+end
+
+-- ============================================================
+-- BASE FUNCTIONS
+-- ============================================================
 local function getHRP()
     local char = lp.Character
     return char and char:FindFirstChild("HumanoidRootPart")
@@ -67,26 +126,69 @@ local function getHum()
     return char and char:FindFirstChildOfClass("Humanoid")
 end
 
-local function getTeamInfo(p)
-    if p.Team then
-        local name = p.Team.Name:lower()
-        if name:find("pirat") then return "Pirata", Color3.fromRGB(255, 60, 60)
-        elseif name:find("marin") then return "Marino", Color3.fromRGB(0, 190, 240) end
-        return p.Team.Name, p.Team.TeamColor.Color
-    end
-    return "Sin bando", Color3.fromRGB(120, 120, 120)
+local function getPredictedPosition(hrp)
+    if not hrp then return nil end
+    local humanoid = hrp.Parent:FindFirstChildOfClass("Humanoid")
+    if not humanoid then return hrp.Position end
+    if not predictionEnabled or humanoid.WalkSpeed < 5 then return hrp.Position end
+    return hrp.Position + (hrp.AssemblyLinearVelocity * predictionAmount)
 end
 
-local function getPlayerLevel(p)
-    local ls = p:FindFirstChild("leaderstats")
-    if ls then
-        local lv = ls:FindFirstChild("Level") or ls:FindFirstChild("Lv")
-        if lv then return tostring(lv.Value) end
+local function getClosestPlayer()
+    local hrp = getHRP()
+    if not hrp then return nil end
+    local closest, closestDist = nil, maxRange
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= lp and isEnemy(p) and p.Character then
+            local hum = p.Character:FindFirstChildOfClass("Humanoid")
+            local eHRP = p.Character:FindFirstChild("HumanoidRootPart")
+            if hum and hum.Health > 0 and eHRP then
+                local dist = (eHRP.Position - hrp.Position).Magnitude
+                if dist < closestDist then closestDist = dist; closest = p end
+            end
+        end
     end
-    return "?"
+    return closest
 end
 
+local function getClosestNPC()
+    local hrp = getHRP()
+    if not hrp then return nil end
+    local closest, closestDist = nil, maxRange
+    local enemies = workspace:FindFirstChild("Enemies")
+    if not enemies then return nil end
+    for _, v in ipairs(enemies:GetChildren()) do
+        local eHRP = v:FindFirstChild("HumanoidRootPart")
+        local hum = v:FindFirstChildOfClass("Humanoid")
+        if eHRP and hum and hum.Health > 0 then
+            local dist = (eHRP.Position - hrp.Position).Magnitude
+            if dist < closestDist then closestDist = dist; closest = v end
+        end
+    end
+    return closest
+end
+
+local function GetNearestTarget(maxDist)
+    local char = lp.Character
+    if not char or not char:FindFirstChild("HumanoidRootPart") then return nil end
+    local hrp = char.HumanoidRootPart
+    local closest, closestDist = nil, maxDist or 100
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= lp and isEnemy(plr) and plr.Character then
+            local otherHRP = plr.Character:FindFirstChild("HumanoidRootPart")
+            local hum = plr.Character:FindFirstChild("Humanoid")
+            if otherHRP and hum and hum.Health > 0 then
+                local dist = (otherHRP.Position - hrp.Position).Magnitude
+                if dist < closestDist then closestDist = dist; closest = plr.Character end
+            end
+        end
+    end
+    return closest
+end
+
+-- ============================================================
 -- SORU AIM
+-- ============================================================
 local mouse = lp:GetMouse()
 local mt = getrawmetatable(game)
 local oldIndex = mt.__index
@@ -94,430 +196,304 @@ setreadonly(mt, false)
 mt.__index = newcclosure(function(self, key)
     if not soruAimEnabled then return oldIndex(self, key) end
     if (key == "Hit" or key == "Target") and self == mouse then
-        local eHRP = cachedTarget and cachedTarget.Character and cachedTarget.Character:FindFirstChild("HumanoidRootPart")
-        if eHRP then
-            if key == "Hit" then return CFrame.new(eHRP.Position)
-            elseif key == "Target" then return eHRP end
+        local enemy = getClosestPlayer()
+        if enemy and enemy.Character then
+            local eHRP = enemy.Character:FindFirstChild("HumanoidRootPart")
+            if eHRP then
+                if key == "Hit" then return CFrame.new(eHRP.Position)
+                elseif key == "Target" then return eHRP end
+            end
         end
     end
     return oldIndex(self, key)
 end)
 setreadonly(mt, true)
 
+-- ============================================================
 -- INF SORU
-local infSoruConn = nil
+-- ============================================================
 local function setupInfSoru(char)
-    if infSoruEnabled then
-        pcall(function() char:SetAttribute("FlashstepCooldown", 2) end)
-    end
+    if infSoruEnabled then pcall(function() char:SetAttribute("FlashstepCooldown", 2) end) end
 end
-
 local function startInfSoru()
-    if lp.Character then
-        pcall(function() lp.Character:SetAttribute("FlashstepCooldown", 2) end)
-    end
+    if lp.Character then pcall(function() lp.Character:SetAttribute("FlashstepCooldown", 2) end) end
     if infSoruConn then infSoruConn:Disconnect() end
     infSoruConn = lp.CharacterAdded:Connect(setupInfSoru)
 end
-
 local function stopInfSoru()
     if infSoruConn then infSoruConn:Disconnect(); infSoruConn = nil end
-    pcall(function()
-        if lp.Character then lp.Character:SetAttribute("FlashstepCooldown", 0) end
-    end)
+    pcall(function() if lp.Character then lp.Character:SetAttribute("FlashstepCooldown", 0) end end)
 end
 
--- SILENT AIM
+-- ============================================================
+-- SILENT AIM (proper version with hookmetamethod)
+-- ============================================================
 local function installSilentAim()
     if silentInstalled then return end
     silentInstalled = true
-    task.spawn(function()
-        while true do
-            task.wait(0.1)
-            if silentAimEnabled and cachedTarget then
-                pcall(function()
-                    local eHRP = cachedTarget.Character and cachedTarget.Character:FindFirstChild("HumanoidRootPart")
-                    silentPos = eHRP and eHRP.Position or nil
-                end)
-            else silentPos = nil end
+
+    RunService.Heartbeat:Connect(function()
+        if not silentAimPlayersEnabled and not silentAimNPCsEnabled then
+            PlayersPosition = nil; NPCPosition = nil; return
+        end
+        if silentAimPlayersEnabled then
+            local enemy = getClosestPlayer()
+            if enemy and enemy.Character then
+                local eHRP = enemy.Character:FindFirstChild("HumanoidRootPart")
+                PlayersPosition = eHRP and getPredictedPosition(eHRP) or nil
+            else PlayersPosition = nil end
+        else PlayersPosition = nil end
+        if silentAimNPCsEnabled then
+            local npc = getClosestNPC()
+            if npc then
+                local eHRP = npc:FindFirstChild("HumanoidRootPart")
+                NPCPosition = eHRP and getPredictedPosition(eHRP) or nil
+            else NPCPosition = nil end
+        else NPCPosition = nil end
+    end)
+
+    pcall(function()
+        local ok, hookMeta = pcall(getrawmetatable, game)
+        if ok and hookMeta then
+            setreadonly(hookMeta, false)
+            local OldHook
+            OldHook = hookmetamethod(game, "__namecall", function(self, V1, V2, ...)
+                local Method = (getnamecallmethod and getnamecallmethod():lower()) or ""
+                if tostring(self) == "RemoteEvent" and Method == "fireserver" then
+                    if typeof(V1) == "Vector3" then
+                        if silentAimPlayersEnabled and PlayersPosition then return OldHook(self, PlayersPosition, V2, ...)
+                        elseif silentAimNPCsEnabled and NPCPosition then return OldHook(self, NPCPosition, V2, ...) end
+                    end
+                    if type(V1) == "string" and table.find(Booms, V1) and zSkillOrM1 then
+                        if silentAimPlayersEnabled and PlayersPosition then return OldHook(self, V1, PlayersPosition, nil, ...)
+                        elseif silentAimNPCsEnabled and NPCPosition then return OldHook(self, V1, NPCPosition, nil, ...) end
+                    end
+                elseif Method == "invokeserver" then
+                    if type(V1) == "string" and table.find(Skills, V1) then
+                        if silentAimPlayersEnabled and PlayersPosition then return OldHook(self, V1, PlayersPosition, nil, ...)
+                        elseif silentAimNPCsEnabled and NPCPosition then return OldHook(self, V1, NPCPosition, nil, ...) end
+                    end
+                end
+                return OldHook(self, V1, V2, ...)
+            end)
+            setreadonly(hookMeta, true)
         end
     end)
-    task.spawn(function()
-        local mt2 = getrawmetatable(game)
-        local oldNC = mt2.__namecall
-        setreadonly(mt2, false)
-        mt2.__namecall = newcclosure(function(...)
-            if not silentAimEnabled or not silentPos then return oldNC(...) end
-            local method = getnamecallmethod()
-            if tostring(method) ~= "FireServer" then return oldNC(...) end
-            local args = {...}
-            if tostring(args[1]) == "RemoteEvent" then
-                if typeof(args[2]) == "Vector3" then args[2] = silentPos; return oldNC(unpack(args))
-                elseif typeof(args[2]) == "CFrame" then args[2] = CFrame.new(silentPos); return oldNC(unpack(args)) end
-            end
-            return oldNC(...)
-        end)
-        setreadonly(mt2, true)
+end
+
+-- ============================================================
+-- Z SKILL AIMLOCK
+-- ============================================================
+local function stopAimlock()
+    if not aimlockActive then return end
+    aimlockActive = false; nearestZTarget = nil; godhumanZActive = false
+    if aimRenderConn then pcall(function() aimRenderConn:Disconnect() end); aimRenderConn = nil end
+    if aimTimeoutTask then pcall(function() task.cancel(aimTimeoutTask) end); aimTimeoutTask = nil end
+end
+
+local function startAimlock()
+    if not zSkillsEnabled or aimlockActive then return end
+    nearestZTarget = GetNearestTarget(1000)
+    if not nearestZTarget then return end
+    aimlockActive = true
+    aimRenderConn = RunService.RenderStepped:Connect(function()
+        if not zSkillsEnabled then stopAimlock() return end
+        if aimlockActive and nearestZTarget and nearestZTarget:FindFirstChild("HumanoidRootPart") then
+            local cam = workspace.CurrentCamera
+            if cam then cam.CFrame = CFrame.lookAt(cam.CFrame.Position, nearestZTarget.HumanoidRootPart.Position) end
+        else stopAimlock() end
+    end)
+    aimTimeoutTask = task.delay(1, function()
+        if aimlockActive then stopAimlock() end
     end)
 end
 
--- DASH LENGTH
-local function setDashLength(value)
-    local char = lp.Character
-    if char then
-        char:SetAttribute("DashLength", value)
-        char:SetAttribute("DashLengthAir", value)
+pcall(function()
+    if not getgenv().ZSkillHooked then
+        getgenv().ZSkillHooked = true
+        local oldNC
+        oldNC = hookmetamethod(game, "__namecall", function(self, ...)
+            local method = getnamecallmethod()
+            local args = {...}
+            if method == "InvokeServer" or method == "FireServer" then
+                local a1 = args[1]
+                if typeof(a1) == "string" and a1:upper() == "Z" then
+                    if currentTool and currentTool.Name == "Godhuman" then godhumanZActive = true end
+                end
+            end
+            return oldNC(self, ...)
+        end)
     end
-end
+end)
 
-local function startDash()
-    if dashConnection then task.cancel(dashConnection) end
-    dashConnection = task.spawn(function()
-        while dashEnabled do
+UIS.TouchEnded:Connect(function(touch)
+    if not zSkillsEnabled then return end
+    local cam = workspace.CurrentCamera
+    if not cam or not touch or not touch.Position then return end
+    if touch.Position.X > cam.ViewportSize.X / 2 then
+        if currentTool and currentTool.Name == "Godhuman" and godhumanZActive then
+            if not aimlockActive then startAimlock() end
+        end
+    end
+end)
+
+-- ============================================================
+-- AUTO KEN
+-- ============================================================
+local function startAutoKenLoop()
+    if autoKenRunning then return end
+    autoKenRunning = true
+    task.spawn(function()
+        while autoKenEnabled do
             task.wait(0.1)
             pcall(function()
                 local char = lp.Character
-                if char and char:GetAttribute("DashLength") ~= dashLength then
-                    setDashLength(dashLength)
+                if not char then return end
+                if game:GetService("CollectionService"):HasTag(char, "Ken") then
+                    local playerGui = lp:FindFirstChild("PlayerGui")
+                    if playerGui then
+                        local kenButton = playerGui:FindFirstChild("MobileContextButtons")
+                            and playerGui.MobileContextButtons.ContextButtonFrame:FindFirstChild("BoundActionKen")
+                        if kenButton and kenButton:GetAttribute("Selected") ~= true then
+                            kenButton:SetAttribute("Selected", true)
+                        end
+                    end
+                    local observationManager = getrenv()._G.OM
+                    if observationManager and not observationManager.active then
+                        observationManager.radius = 0
+                        observationManager:setActive(true)
+                        CommE:FireServer("Ken", true)
+                    end
                 end
             end)
         end
+        autoKenRunning = false
     end)
 end
 
-local function stopDash()
-    dashEnabled = false
-    if dashConnection then task.cancel(dashConnection); dashConnection = nil end
-    pcall(function() setDashLength(1) end)
+-- ============================================================
+-- ESP (better version)
+-- ============================================================
+local ESPs = {}
+local espFolder = game.CoreGui:FindFirstChild("GlobalESP")
+if not espFolder then
+    espFolder = Instance.new("Folder")
+    espFolder.Name = "GlobalESP"
+    espFolder.Parent = game.CoreGui
 end
 
--- INF JUMP
-local function startInfJump()
-    if infJumpConn then infJumpConn:Disconnect() end
-    infJumpConn = UIS.JumpRequest:Connect(function()
-        if not infJumpEnabled then return end
-        pcall(function()
-            local hum = getHum()
-            if hum then hum:ChangeState(Enum.HumanoidStateType.Jumping) end
-        end)
-    end)
+local function getESPColor(p)
+    if p == lp then return Color3.fromRGB(0, 255, 0) end
+    if isAllyWithMe(p) then return Color3.fromRGB(0, 255, 0) end
+    if isEnemy(p) then return Color3.fromRGB(255, 80, 80) end
+    return Color3.fromRGB(0, 255, 0)
 end
 
--- WALK ON WATER
-local walkWaterConn = nil
-local function startWalkWater()
-    if walkWaterConn then walkWaterConn:Disconnect() end
-    walkWaterConn = RunService.Heartbeat:Connect(function()
-        if not walkWaterEnabled then
-            if waterPart then waterPart:Destroy(); waterPart = nil end
-            walkWaterConn:Disconnect(); walkWaterConn = nil return
-        end
-        local hrp = getHRP()
-        if hrp then
-            if hrp.Position.Y >= 9.5 and hrp.AssemblyLinearVelocity.Y <= 0 then
-                if not waterPart or not waterPart.Parent then
-                    waterPart = Instance.new("Part", workspace)
-                    waterPart.Name = "SkiHubWater"; waterPart.Anchored = true
-                    waterPart.CanCollide = true; waterPart.Transparency = 1
-                    waterPart.Size = Vector3.new(20, 1, 20)
-                end
-                waterPart.CFrame = CFrame.new(hrp.Position.X, 9.5, hrp.Position.Z)
-            else
-                if waterPart then waterPart:Destroy(); waterPart = nil end
+local function createESP(targetPlayer)
+    if ESPs[targetPlayer] then return end
+    local char = targetPlayer.Character
+    if not char then return end
+    local head = char:FindFirstChild("Head")
+    if not head then return end
+    local billboard = Instance.new("BillboardGui")
+    billboard.Name = targetPlayer.Name
+    billboard.Adornee = head
+    billboard.Size = UDim2.fromOffset(220, 50)
+    billboard.AlwaysOnTop = true
+    billboard.StudsOffset = Vector3.new(0, 3, 0)
+    billboard.Parent = espFolder
+    local levelLabel = Instance.new("TextLabel")
+    levelLabel.Name = "LevelLabel"
+    levelLabel.Size = UDim2.new(1, 0, 0.5, 0)
+    levelLabel.BackgroundTransparency = 1
+    levelLabel.Text = "Lv. ???"
+    levelLabel.TextColor3 = Color3.fromRGB(0, 170, 255)
+    levelLabel.TextStrokeTransparency = 0.2
+    levelLabel.Font = Enum.Font.SourceSansBold
+    levelLabel.TextSize = 14
+    levelLabel.Parent = billboard
+    local mainLabel = Instance.new("TextLabel")
+    mainLabel.Name = "MainLabel"
+    mainLabel.Size = UDim2.new(1, 0, 0.5, 0)
+    mainLabel.Position = UDim2.new(0, 0, 0.5, 0)
+    mainLabel.BackgroundTransparency = 1
+    mainLabel.Text = "[0] " .. targetPlayer.DisplayName .. " (0m)"
+    mainLabel.TextColor3 = getESPColor(targetPlayer)
+    mainLabel.TextStrokeTransparency = 0.2
+    mainLabel.Font = Enum.Font.SourceSansBold
+    mainLabel.TextSize = 16
+    mainLabel.Parent = billboard
+    ESPs[targetPlayer] = billboard
+end
+
+RunService.Heartbeat:Connect(function()
+    if not espEnabled then
+        for _, gui in pairs(ESPs) do if gui then gui.Enabled = false end end
+        return
+    end
+    for _, targetPlayer in pairs(Players:GetPlayers()) do
+        if targetPlayer ~= lp then
+            if not ESPs[targetPlayer] then createESP(targetPlayer) end
+            local gui = ESPs[targetPlayer]
+            if gui then
+                local char = targetPlayer.Character
+                local head = char and char:FindFirstChild("Head")
+                local hrp = char and char:FindFirstChild("HumanoidRootPart")
+                local hum = char and char:FindFirstChildOfClass("Humanoid")
+                local myHRP = lp.Character and lp.Character:FindFirstChild("HumanoidRootPart")
+                if char and head and hrp and hum and myHRP then
+                    gui.Adornee = head; gui.Enabled = true
+                    local dist = (myHRP.Position - hrp.Position).Magnitude
+                    local nameLabel = gui:FindFirstChild("MainLabel")
+                    local levelLabel = gui:FindFirstChild("LevelLabel")
+                    if levelLabel then
+                        local dataFolder = targetPlayer:FindFirstChild("Data")
+                        local levelValue = dataFolder and dataFolder:FindFirstChild("Level")
+                        levelLabel.Text = levelValue and ("Lv. " .. levelValue.Value) or "Lv. ???"
+                    end
+                    if nameLabel then
+                        nameLabel.Text = "[" .. math.floor(hum.Health) .. "] " .. targetPlayer.DisplayName .. " (" .. math.floor(dist) .. "m)"
+                        nameLabel.TextColor3 = getESPColor(targetPlayer)
+                    end
+                else gui.Enabled = false end
             end
         end
-    end)
-end
-
--- CAM LOCK
-local camLockConn = nil
-local function startCamLock()
-    if camLockConn then camLockConn:Disconnect() end
-    camLockConn = RunService.Heartbeat:Connect(function()
-        if not camLockEnabled then camLockConn:Disconnect(); camLockConn = nil return end
-        pcall(function()
-            local target = cachedTarget
-            if not target or not target.Character then return end
-            local eHRP = target.Character:FindFirstChild("HumanoidRootPart")
-            if not eHRP then return end
-            local cam = workspace.CurrentCamera
-            local pred = eHRP.Position + eHRP.AssemblyLinearVelocity * camLockPred
-            cam.CFrame = CFrame.new(cam.CFrame.Position, pred)
-        end)
-    end)
-end
-
--- ESP
-local function clearESP()
-    for _, obj in pairs(espObjs) do pcall(function() obj:Destroy() end) end
-    espObjs = {}
-end
-
-local function createESP(p)
-    if not p.Character or not p.Character:FindFirstChild("Head") then return end
-    local head = p.Character.Head
-    local bb = Instance.new("BillboardGui")
-    bb.Name = "SkiHubESP"; bb.Adornee = head
-    bb.Size = UDim2.new(0, 160, 0, 90); bb.StudsOffset = Vector3.new(0, 3, 0)
-    bb.AlwaysOnTop = true; bb.Parent = head
-    local frame = Instance.new("Frame", bb)
-    frame.Size = UDim2.new(1, 0, 1, 0); frame.BackgroundTransparency = 1
-    local nameLbl = Instance.new("TextLabel", frame)
-    nameLbl.Size = UDim2.new(1, 0, 0.25, 0); nameLbl.BackgroundTransparency = 1
-    nameLbl.Font = Enum.Font.GothamBold; nameLbl.TextSize = 13
-    nameLbl.TextStrokeTransparency = 0.3; nameLbl.Text = p.Name
-    local teamLbl = Instance.new("TextLabel", frame)
-    teamLbl.Size = UDim2.new(1, 0, 0.25, 0); teamLbl.Position = UDim2.new(0, 0, 0.25, 0)
-    teamLbl.BackgroundTransparency = 1; teamLbl.Font = Enum.Font.GothamBold
-    teamLbl.TextSize = 12; teamLbl.TextStrokeTransparency = 0.3
-    local hpLbl = Instance.new("TextLabel", frame)
-    hpLbl.Size = UDim2.new(1, 0, 0.25, 0); hpLbl.Position = UDim2.new(0, 0, 0.5, 0)
-    hpLbl.BackgroundTransparency = 1; hpLbl.Font = Enum.Font.Gotham
-    hpLbl.TextSize = 11; hpLbl.TextStrokeTransparency = 0.3
-    local infoLbl = Instance.new("TextLabel", frame)
-    infoLbl.Size = UDim2.new(1, 0, 0.25, 0); infoLbl.Position = UDim2.new(0, 0, 0.75, 0)
-    infoLbl.BackgroundTransparency = 1; infoLbl.Font = Enum.Font.Gotham
-    infoLbl.TextSize = 11; infoLbl.TextColor3 = Color3.fromRGB(120, 120, 120)
-    infoLbl.TextStrokeTransparency = 0.3
-    table.insert(espObjs, bb)
-    task.spawn(function()
-        while bb and bb.Parent and espEnabled do
-            task.wait(0.5)
-            if not p.Character then continue end
-            pcall(function()
-                local myHRP = getHRP()
-                local eHRP = p.Character:FindFirstChild("HumanoidRootPart")
-                local hum = p.Character:FindFirstChildOfClass("Humanoid")
-                local bandoName, bandoColor = getTeamInfo(p)
-                nameLbl.TextColor3 = bandoColor; teamLbl.TextColor3 = bandoColor
-                teamLbl.Text = "【" .. bandoName .. "】"
-                if myHRP and eHRP then
-                    infoLbl.Text = "Lv." .. getPlayerLevel(p) .. "  |  " .. math.floor((eHRP.Position - myHRP.Position).Magnitude) .. "m"
-                end
-                if hum then
-                    hpLbl.Text = "❤️ " .. math.floor(hum.Health) .. "/" .. math.floor(hum.MaxHealth)
-                    local r = hum.Health / hum.MaxHealth
-                    hpLbl.TextColor3 = r > 0.6 and Color3.fromRGB(100,255,100) or r > 0.3 and Color3.fromRGB(255,200,0) or Color3.fromRGB(255,60,60)
-                end
-            end)
-        end
-        pcall(function() bb:Destroy() end)
-    end)
-end
-
-local function updateESP()
-    clearESP()
-    if not espEnabled then return end
-    for _, p in pairs(Players:GetPlayers()) do
-        if p ~= lp then createESP(p) end
-    end
-end
-
-Players.PlayerAdded:Connect(function(p)
-    if espEnabled then
-        p.CharacterAdded:Connect(function() task.wait(1); createESP(p) end)
     end
 end)
 
--- WINDUI
-local Window = WindUI:CreateWindow({
-    Title = "Ski Hub  |  Blox Fruits",
-    Author = "by fabiXD",
-    Folder = "SkiHub",
-    Icon = "dragon",
-    NewElements = true,
-    Theme = {
-        SchemeColor = Color3.fromRGB(0, 190, 240),
-        Background = Color3.fromRGB(240, 248, 255),
-        Header = Color3.fromRGB(220, 238, 255),
-        TextColor = Color3.fromRGB(20, 20, 20),
-        ElementColor = Color3.fromRGB(200, 230, 255),
-    },
-    OpenButton = {
-        Title = "🐉",
-        CornerRadius = UDim.new(1, 0),
-        StrokeThickness = 2,
-        Enabled = true,
-        Draggable = true,
-        OnlyMobile = false,
-        Scale = 0.6,
-        Color = ColorSequence.new(
-            Color3.fromRGB(0, 190, 240),
-            Color3.fromRGB(255, 255, 255)
-        ),
-    },
-    Topbar = {
-        Height = 44,
-        ButtonsType = "Mac",
-    },
-})
+-- ============================================================
+-- V3 AUTO
+-- ============================================================
+local v3Loop = nil
+local function startV3Loop()
+    if v3LoopRunning then return end
+    v3LoopRunning = true
+    v3Loop = task.spawn(function()
+        while v3LoopRunning do
+            if not lp or not lp.Parent then break end
+            pcall(function() CommE:FireServer("ActivateAbility") end)
+            task.wait(31)
+        end
+        v3Loop = nil
+    end)
+end
+local function stopV3Loop()
+    v3LoopRunning = false; v3Loop = nil
+end
 
-local AimSection = Window:Section({ Title = "Aim" })
-local PlayerSection = Window:Section({ Title = "Player" })
-local ConfigSection = Window:Section({ Title = "Config" })
-
-local SoruTab = AimSection:Tab({ Title = "Soru Aim", Icon = "zap" })
-SoruTab:Toggle({
-    Title = "Soru Aim",
-    Desc = "El Flashstep va directo al enemigo",
-    Value = false,
-    Callback = function(v) soruAimEnabled = v end,
-})
-SoruTab:Space()
-SoruTab:Toggle({
-    Title = "Inf Soru",
-    Desc = "Reduce el cooldown del Flashstep",
-    Value = false,
-    Callback = function(v)
-        infSoruEnabled = v
-        if v then startInfSoru() else stopInfSoru() end
-    end,
-})
-
-local SilentTab = AimSection:Tab({ Title = "Silent Aim", Icon = "crosshair" })
-SilentTab:Toggle({
-    Title = "Silent Aim",
-    Desc = "Ataques apuntan al enemigo automáticamente",
-    Value = false,
-    Callback = function(v)
-        silentAimEnabled = v
-        if v then installSilentAim() end
-    end,
-})
-
-local PlayerTab = PlayerSection:Tab({ Title = "Player", Icon = "user" })
-PlayerTab:Toggle({
-    Title = "Player ESP",
-    Desc = "Muestra nombre, bando, vida y nivel",
-    Value = false,
-    Callback = function(v)
-        espEnabled = v; updateESP()
-        if not v then clearESP() end
-    end,
-})
-PlayerTab:Space()
-PlayerTab:Toggle({
-    Title = "Inf Jump",
-    Desc = "Salta infinitamente en el aire",
-    Value = false,
-    Callback = function(v)
-        infJumpEnabled = v
-        if v then startInfJump() end
-    end,
-})
-PlayerTab:Space()
-PlayerTab:Toggle({
-    Title = "Walk On Water",
-    Desc = "Camina sobre el agua",
-    Value = false,
-    Callback = function(v)
-        walkWaterEnabled = v
-        if v then startWalkWater() end
-    end,
-})
-PlayerTab:Space()
-PlayerTab:Toggle({
-    Title = "Cam Lock",
-    Desc = "Cámara sigue al enemigo",
-    Value = false,
-    Callback = function(v)
-        camLockEnabled = v
-        if v then startCamLock() end
-    end,
-})
-PlayerTab:Space()
-PlayerTab:Slider({
-    Title = "Cam Lock Predicción",
-    Desc = "Predicción del movimiento",
-    Step = 0.05,
-    Value = { Min = 0, Max = 1, Default = 0.1 },
-    Callback = function(v) camLockPred = v end,
-})
-PlayerTab:Space()
-PlayerTab:Toggle({
-    Title = "Dash Length",
-    Desc = "Modifica el rango real del dash",
-    Value = false,
-    Callback = function(v)
-        dashEnabled = v
-        if v then startDash() else stopDash() end
-    end,
-})
-PlayerTab:Space()
-PlayerTab:Slider({
-    Title = "Max Distance",
-    Desc = "Distancia máxima del dash",
-    Step = 1,
-    Value = { Min = 1, Max = 300, Default = 1 },
-    Callback = function(v) dashLength = v end,
-})
-
-local ConfigTab = ConfigSection:Tab({ Title = "Config", Icon = "settings" })
-ConfigTab:Toggle({
-    Title = "Team Check",
-    Desc = "Ignorar aliados del mismo bando",
-    Value = true,
-    Callback = function(v) teamCheck = v end,
-})
-ConfigTab:Space()
-ConfigTab:Slider({
-    Title = "Rango de detección",
-    Step = 10,
-    Value = { Min = 50, Max = 500, Default = 300 },
-    Callback = function(v) selectedRange = v end,
-})
-ConfigTab:Space()
-ConfigTab:Input({
-    Title = "Target específico",
-    Desc = "Dejar vacío para el más cercano",
-    Placeholder = "Nombre del jugador...",
-    Callback = function(v) targetName = v end,
-})
-
--- BOTÓN FLOTANTE
-task.delay(1, function()
+-- ============================================================
+-- BUNNY HOP
+-- ============================================================
+local function installBunnyHop()
+    if bunnyHopHooked then return end
+    bunnyHopHooked = true
     pcall(function()
-        local guiParent = gethui and gethui() or game:GetService("CoreGui")
-        if guiParent:FindFirstChild("SkiHubFloatBtn") then return end
-        local floatGui = Instance.new("ScreenGui")
-        floatGui.Name = "SkiHubFloatBtn"
-        floatGui.ResetOnSpawn = false
-        floatGui.Parent = guiParent
-        local floatBtn = Instance.new("TextButton", floatGui)
-        floatBtn.Size = UDim2.new(0, 54, 0, 54)
-        floatBtn.Position = UDim2.new(0, 16, 0.38, 0)
-        floatBtn.BackgroundColor3 = Color3.fromRGB(0, 190, 240)
-        floatBtn.Text = "🐉"
-        floatBtn.TextSize = 24
-        floatBtn.Font = Enum.Font.GothamBold
-        floatBtn.BorderSizePixel = 0
-        Instance.new("UICorner", floatBtn).CornerRadius = UDim.new(1, 0)
-        local stroke = Instance.new("UIStroke", floatBtn)
-        stroke.Color = Color3.fromRGB(255, 255, 255); stroke.Thickness = 1.5
-        local dragging, dragStart, startPos, tapTime = false, nil, nil, 0
-        floatBtn.InputBegan:Connect(function(i)
-            if i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1 then
-                dragging = true; dragStart = i.Position; startPos = floatBtn.Position; tapTime = tick()
-            end
-        end)
-        floatBtn.InputChanged:Connect(function(i)
-            if dragging and (i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseMovement) then
-                local d = i.Position - dragStart
-                floatBtn.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
-            end
-        end)
-        floatBtn.InputEnded:Connect(function(i)
-            if i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1 then
-                dragging = false
-                if tick() - tapTime < 0.2 then Window:Toggle() end
-            end
-        end)
-    end)
-end)
-
-WindUI:Notify({
-    Title = "🐉 Ski Hub",
-    Content = "Cargado. by fabiXD",
-    Icon = "check",
-    Duration = 3,
-})
+        local old
+        old = hookmetamethod(game, "__namecall", function(self, ...)
+            local method = getnamecallmethod()
+            local args = {...}
+            if (method == "InvokeServer" or method == "FireServer") then
+                local a1 = args[1]
+                if typeof(a1) == "string" and a1:upper() == "DODGE" then
+                    if bunnyHopEnabled then
+                        local
