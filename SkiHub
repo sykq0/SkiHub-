@@ -5,6 +5,17 @@ local TweenService = game:GetService("TweenService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local lp = Players.LocalPlayer
 
+-- WINDUI PRIMERO
+local WindUI = loadstring(game:HttpGet("https://raw.githubusercontent.com/Footagesus/WindUI/main/dist/main.lua"))()
+
+local Window = WindUI:CreateWindow({
+    Title = "Ski Hub  |  Blox Fruits",
+    Author = "by fabiXD",
+    Folder = "SkiHub",
+    Icon = "home",
+    NewElements = true,
+})
+
 -- VARIABLES
 local soruAimEnabled = false
 local infSoruEnabled = false
@@ -41,7 +52,6 @@ local fpsPingEnabled = false
 local antiAfkEnabled = false
 local maxRange = 500
 
--- Internal
 local infJumpConn = nil
 local waterPart = nil
 local walkWaterConn = nil
@@ -69,15 +79,15 @@ local godhumanZActive = false
 local aimRenderConn = nil
 local aimTimeoutTask = nil
 local silentInstalled = false
+local walkSpeedConn = nil
 
--- Remotes
-local CommE = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("CommE")
-local CommF = pcall(function() return ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("CommF_") end) and ReplicatedStorage.Remotes:FindFirstChild("CommF_") or nil
-
-local WindUI = loadstring(game:HttpGet("https://raw.githubusercontent.com/Footagesus/WindUI/main/dist/main.lua"))()
+-- Remotes con pcall
+local CommE, CommF
+pcall(function() CommE = ReplicatedStorage:WaitForChild("Remotes", 5):WaitForChild("CommE", 5) end)
+pcall(function() CommF = ReplicatedStorage:WaitForChild("Remotes", 5):WaitForChild("CommF_", 5) end)
 
 -- ============================================================
--- TEAM CHECK (proper version - checks Allies list in PlayerGui)
+-- TEAM CHECK
 -- ============================================================
 local function isAllyWithMe(targetPlayer)
     local myGui = lp:FindFirstChild("PlayerGui")
@@ -89,9 +99,7 @@ local function isAllyWithMe(targetPlayer)
         and myGui.Main.Allies.Container.Allies:FindFirstChild("ScrollingFrame")
     if scrolling then
         for _, frame in pairs(scrolling:GetDescendants()) do
-            if frame:IsA("ImageButton") and frame.Name == targetPlayer.Name then
-                return true
-            end
+            if frame:IsA("ImageButton") and frame.Name == targetPlayer.Name then return true end
         end
     end
     return false
@@ -190,24 +198,26 @@ end
 -- SORU AIM
 -- ============================================================
 local mouse = lp:GetMouse()
-local mt = getrawmetatable(game)
-local oldIndex = mt.__index
-setreadonly(mt, false)
-mt.__index = newcclosure(function(self, key)
-    if not soruAimEnabled then return oldIndex(self, key) end
-    if (key == "Hit" or key == "Target") and self == mouse then
-        local enemy = getClosestPlayer()
-        if enemy and enemy.Character then
-            local eHRP = enemy.Character:FindFirstChild("HumanoidRootPart")
-            if eHRP then
-                if key == "Hit" then return CFrame.new(eHRP.Position)
-                elseif key == "Target" then return eHRP end
+pcall(function()
+    local mt = getrawmetatable(game)
+    local oldIndex = mt.__index
+    setreadonly(mt, false)
+    mt.__index = newcclosure(function(self, key)
+        if not soruAimEnabled then return oldIndex(self, key) end
+        if (key == "Hit" or key == "Target") and self == mouse then
+            local enemy = getClosestPlayer()
+            if enemy and enemy.Character then
+                local eHRP = enemy.Character:FindFirstChild("HumanoidRootPart")
+                if eHRP then
+                    if key == "Hit" then return CFrame.new(eHRP.Position)
+                    elseif key == "Target" then return eHRP end
+                end
             end
         end
-    end
-    return oldIndex(self, key)
+        return oldIndex(self, key)
+    end)
+    setreadonly(mt, true)
 end)
-setreadonly(mt, true)
 
 -- ============================================================
 -- INF SORU
@@ -226,7 +236,7 @@ local function stopInfSoru()
 end
 
 -- ============================================================
--- SILENT AIM (proper version with hookmetamethod)
+-- SILENT AIM
 -- ============================================================
 local function installSilentAim()
     if silentInstalled then return end
@@ -362,7 +372,7 @@ local function startAutoKenLoop()
                     if observationManager and not observationManager.active then
                         observationManager.radius = 0
                         observationManager:setActive(true)
-                        CommE:FireServer("Ken", true)
+                        if CommE then CommE:FireServer("Ken", true) end
                     end
                 end
             end)
@@ -372,7 +382,7 @@ local function startAutoKenLoop()
 end
 
 -- ============================================================
--- ESP (better version)
+-- ESP
 -- ============================================================
 local ESPs = {}
 local espFolder = game.CoreGui:FindFirstChild("GlobalESP")
@@ -396,32 +406,21 @@ local function createESP(targetPlayer)
     local head = char:FindFirstChild("Head")
     if not head then return end
     local billboard = Instance.new("BillboardGui")
-    billboard.Name = targetPlayer.Name
-    billboard.Adornee = head
-    billboard.Size = UDim2.fromOffset(220, 50)
-    billboard.AlwaysOnTop = true
-    billboard.StudsOffset = Vector3.new(0, 3, 0)
-    billboard.Parent = espFolder
+    billboard.Name = targetPlayer.Name; billboard.Adornee = head
+    billboard.Size = UDim2.fromOffset(220, 50); billboard.AlwaysOnTop = true
+    billboard.StudsOffset = Vector3.new(0, 3, 0); billboard.Parent = espFolder
     local levelLabel = Instance.new("TextLabel")
-    levelLabel.Name = "LevelLabel"
-    levelLabel.Size = UDim2.new(1, 0, 0.5, 0)
-    levelLabel.BackgroundTransparency = 1
-    levelLabel.Text = "Lv. ???"
-    levelLabel.TextColor3 = Color3.fromRGB(0, 170, 255)
-    levelLabel.TextStrokeTransparency = 0.2
-    levelLabel.Font = Enum.Font.SourceSansBold
-    levelLabel.TextSize = 14
+    levelLabel.Name = "LevelLabel"; levelLabel.Size = UDim2.new(1, 0, 0.5, 0)
+    levelLabel.BackgroundTransparency = 1; levelLabel.Text = "Lv. ???"
+    levelLabel.TextColor3 = Color3.fromRGB(0, 170, 255); levelLabel.TextStrokeTransparency = 0.2
+    levelLabel.Font = Enum.Font.SourceSansBold; levelLabel.TextSize = 14
     levelLabel.Parent = billboard
     local mainLabel = Instance.new("TextLabel")
-    mainLabel.Name = "MainLabel"
-    mainLabel.Size = UDim2.new(1, 0, 0.5, 0)
-    mainLabel.Position = UDim2.new(0, 0, 0.5, 0)
-    mainLabel.BackgroundTransparency = 1
+    mainLabel.Name = "MainLabel"; mainLabel.Size = UDim2.new(1, 0, 0.5, 0)
+    mainLabel.Position = UDim2.new(0, 0, 0.5, 0); mainLabel.BackgroundTransparency = 1
     mainLabel.Text = "[0] " .. targetPlayer.DisplayName .. " (0m)"
-    mainLabel.TextColor3 = getESPColor(targetPlayer)
-    mainLabel.TextStrokeTransparency = 0.2
-    mainLabel.Font = Enum.Font.SourceSansBold
-    mainLabel.TextSize = 16
+    mainLabel.TextColor3 = getESPColor(targetPlayer); mainLabel.TextStrokeTransparency = 0.2
+    mainLabel.Font = Enum.Font.SourceSansBold; mainLabel.TextSize = 16
     mainLabel.Parent = billboard
     ESPs[targetPlayer] = billboard
 end
@@ -471,15 +470,13 @@ local function startV3Loop()
     v3Loop = task.spawn(function()
         while v3LoopRunning do
             if not lp or not lp.Parent then break end
-            pcall(function() CommE:FireServer("ActivateAbility") end)
+            pcall(function() if CommE then CommE:FireServer("ActivateAbility") end end)
             task.wait(31)
         end
         v3Loop = nil
     end)
 end
-local function stopV3Loop()
-    v3LoopRunning = false; v3Loop = nil
-end
+local function stopV3Loop() v3LoopRunning = false; v3Loop = nil end
 
 -- ============================================================
 -- BUNNY HOP
@@ -494,6 +491,4 @@ local function installBunnyHop()
             local args = {...}
             if (method == "InvokeServer" or method == "FireServer") then
                 local a1 = args[1]
-                if typeof(a1) == "string" and a1:upper() == "DODGE" then
-                    if bunnyHopEnabled then
-                        local
+
